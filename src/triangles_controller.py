@@ -45,15 +45,22 @@ class TriangleController:
         tri_type, coords = solve(str(side_a), str(side_b), str(side_c))
 
         if tri_type == "":
-            triangle_type, error_message = None, "Некорректный ввод (NaN)"
+            # NaN — ошибка ввода
+            triangle_type = None
+            error_message = "Некорректный ввод (NaN)"
+            new_id = None
         elif tri_type == "Not a triangle":
-            triangle_type, error_message = None, "Не треугольник"
+            triangle_type = None
+            error_message = "Не треугольник"
+            new_id = self.db.add_triangle(
+                side_a, side_b, side_c, triangle_type, error_message
+            )
         else:
-            triangle_type, error_message = tri_type, None
-
-        new_id = self.db.add_triangle(
-            side_a, side_b, side_c, triangle_type, error_message
-        )
+            triangle_type = tri_type
+            error_message = None
+            new_id = self.db.add_triangle(
+                side_a, side_b, side_c, triangle_type, error_message
+            )
 
         return {
             "id": new_id,

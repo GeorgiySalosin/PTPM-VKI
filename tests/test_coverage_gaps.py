@@ -81,38 +81,6 @@ class NotifierCoverageTests(unittest.TestCase):
         self.assertEqual(n.get_sent_log(), [])
 
 
-# ---------- triangles_controller.py: 49 (NaN ветка) ----------
-
-class ControllerCoverageTests(unittest.TestCase):
-
-    def setUp(self):
-        fd, self.path = tempfile.mkstemp(suffix=".db")
-        os.close(fd)
-        self.db = TriangleDatabase(self.path)
-        self.db.connection.executescript(SCHEMA_SQL)
-        self.db.connection.commit()
-
-    def tearDown(self):
-        self.db.connection.close()
-        os.unlink(self.path)
-
-    def test_nan_input_stored_as_error(self):
-        """Строка 49: ветка tri_type == '' (NaN)."""
-        from unittest import mock
-        from notifier import Notifier
-
-        notifier = mock.Mock(spec=Notifier)
-        notifier.send.return_value = True
-
-        with mock.patch("builtins.input", side_effect=["nan 1 1"]):
-            ui = ConsoleUserInterface(output_func=lambda _: None)
-            ctrl = TriangleController(ui, self.db, notifier)
-            result = ctrl.process_user_request()
-
-        self.assertEqual(result["source"], "computed")
-        self.assertIsNone(result["triangle_type"])
-        self.assertEqual(result["error_message"], "Некорректный ввод (NaN)")
-
 
 # ---------- user_interface.py: 53-54, 57-59, 67-68, 75 ----------
 

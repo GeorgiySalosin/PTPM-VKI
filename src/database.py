@@ -54,11 +54,12 @@ class TriangleDatabase:
             self.connection.commit()
             return cursor.lastrowid
         except sqlite3.IntegrityError as e:     # constraint violation
-            
-            raise ValueError(
+            if "UNIQUE" in str(e):
+                raise ValueError(
                 f"Запись с такими сторонами уже существует: "
                 f"({side_a}, {side_b}, {side_c})"
-            ) from e
+                ) from e
+            raise
 
 
 
