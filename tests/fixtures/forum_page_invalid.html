@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Тема с повреждённой разметкой — Форум</title>
+</head>
+<body>
+  <main class="topic">
+    <!-- Сообщение без ID: парсер должен его пропустить. -->
+    <div class="post">
+      <span class="author">ghost</span>
+      <div class="message">Сообщение без идентификатора</div>
+    </div>
+
+    <!-- Валидное сообщение, но без автора: подставляется "Аноним". -->
+    <div class="comment" id="comment-201">
+      <div class="message">Валидное сообщение без автора</div>
+    </div>
+
+    <!-- ID есть, но сообщение пустое: запись всё равно создаётся. -->
+    <div class="comment" data-comment-id="202">
+      <span class="author">dave</span>
+      <div class="message"> </div>
+    </div>
+  </main>
+</body>
+</html>
