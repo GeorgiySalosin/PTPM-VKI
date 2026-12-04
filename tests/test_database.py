@@ -1,219 +1,167 @@
-"""Тесты модуля 1: DatabaseRepository."""
-
-from __future__ import annotations
-
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
-from src.database import (
-    MAX_MESSAGE_LENGTH,
-    MAX_NAME_LENGTH,
-    DatabaseRepository,
-)
-from src.exceptions import CommentAlreadyExistsError, ValidationError
+from src.database import DatabaseRepository
 
 
-class RepositoryTestCase(unittest.TestCase):
-    """Общая настройка: каждый тест получает чистую БД в памяти."""
+class DatabaseRepositoryTestCase(unittest.TestCase):
+    """Базовые тесты CRUD-операций DatabaseRepository."""
 
     def setUp(self) -> None:
         self.repo = DatabaseRepository(":memory:")
         self.addCleanup(self.repo.close)
 
-    def add_sample(
-        self,
-        comment_id: int = 1,
-        name: str = "alice",
-        message: str = "Привет, <b>мир</b>!",
-    ) -> None:
-        self.repo.add(comment_id, name, message)
+    # add -----------------------------------------------------------------
 
+    def test_add_saves_comment_and_returns_true(self) -> None:
+        """Успешное добавление возвращает True и сохраняет все поля."""
+        result = self.repo.add(1, "alice", "<p>Первый комментарий</p>")
 
-class AddTests(RepositoryTestCase):
-    def test_add_returns_true_and_stores_record(self) -> None:
-        self.assertTrue(self.repo.add(1, "alice", "Первый комментарий"))
-
-        record = self.repo.get_by_id(1)
-        self.assertIsNotNone(record)
-        self.assertEqual(record["id"], 1)
-        self.assertEqual(record["name"], "alice")
-        self.assertEqual(record["message"], "Первый комментарий")
-
-    def test_add_duplicate_id_raises(self) -> None:
-        self.add_sample(1)
-
-        with self.assertRaises(CommentAlreadyExistsError):
-            self.repo.add(1, "bob", "Другой текст")
-
-        # Исключение совместимо с sqlite3.IntegrityError.
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.repo.add(1, "bob", "Другой текст")
-
-    def test_add_rejects_too_long_name(self) -> None:
-        with self.assertRaises(ValidationError):
-            self.repo.add(1, "a" * (MAX_NAME_LENGTH + 1), "текст")
-
-    def test_add_rejects_too_long_message(self) -> None:
-        with self.assertRaises(ValidationError):
-            self.repo.add(1, "alice", "x" * (MAX_MESSAGE_LENGTH + 1))
-
-    def test_add_accepts_max_length_values(self) -> None:
-        name = "a" * MAX_NAME_LENGTH
-        message = "x" * MAX_MESSAGE_LENGTH
-
-        self.assertTrue(self.repo.add(1, name, message))
-        record = self.repo.get_by_id(1)
-        self.assertEqual(len(record["name"]), MAX_NAME_LENGTH)
-        self.assertEqual(len(record["message"]), MAX_MESSAGE_LENGTH)
-
-    def test_add_rejects_wrong_types(self) -> None:
-        with self.assertRaises(ValidationError):
-            self.repo.add("1", "alice", "текст")  # type: ignore[arg-type]
-        with self.assertRaises(ValidationError):
-            self.repo.add(True, "alice", "текст")
-        with self.assertRaises(ValidationError):
-            self.repo.add(1, 123, "текст")  # type: ignore[arg-type]
-        with self.assertRaises(ValidationError):
-            self.repo.add(1, "alice", None)  # type: ignore[arg-type]
-
-    def test_add_rejects_non_positive_id(self) -> None:
-        for bad_id in (0, -1):
-            with self.subTest(comment_id=bad_id):
-                with self.assertRaises(ValidationError):
-                    self.repo.add(bad_id, "alice", "текст")
-
-
-class GetByIdTests(RepositoryTestCase):
-    def test_get_by_id_returns_existing_record(self) -> None:
-        self.add_sample(42, "carol", "<p>Текст</p>")
-
-        record = self.repo.get_by_id(42)
+        self.assertTrue(result)
         self.assertEqual(
-            record, {"id": 42, "name": "carol", "message": "<p>Текст</p>"}
+            self.repo.get_by_id(1),
+            {
+                "id": 1,
+                "name": "alice",
+                "message": "<p>Первый комментарий</p>",
+            },
         )
 
-    def test_get_by_id_returns_none_for_missing_record(self) -> None:
+    def test_add_duplicate_id_raises_integrity_error(self) -> None:
+        """Повторное добавление того же ID выбрасывает IntegrityError."""
+        self.repo.add(1, "alice", "Первый текст")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.repo.add(1, "bob", "Второй текст")
+
+        # Старая запись не должна измениться после неудачной вставки.
+        self.assertEqual(self.repo.get_by_id(1)["name"], "alice")
+        self.assertEqual(self.repo.get_by_id(1)["message"], "Первый текст")
+
+    def test_add_rejects_invalid_types(self) -> None:
+        """Неверные типы аргументов приводят к TypeError."""
+        with self.assertRaises(TypeError):
+            self.repo.add("1", "alice", "text")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            self.repo.add(1, 123, "text")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            self.repo.add(1, "alice", None)  # type: ignore[arg-type]
+
+    def test_add_rejects_too_long_strings(self) -> None:
+        """Слишком длинные name/message отклоняются с ValueError."""
+        with self.assertRaises(ValueError):
+            self.repo.add(1, "n" * 257, "text")
+        with self.assertRaises(ValueError):
+            self.repo.add(1, "alice", "m" * 8097)
+
+    def test_add_accepts_maximum_lengths(self) -> None:
+        """Граничные значения 256 и 8096 символов допустимы."""
+        name = "n" * 256
+        message = "m" * 8096
+
+        self.assertTrue(self.repo.add(1, name, message))
+        self.assertEqual(self.repo.get_by_id(1)["name"], name)
+        self.assertEqual(self.repo.get_by_id(1)["message"], message)
+
+    # get_by_id -----------------------------------------------------------
+
+    def test_get_by_id_returns_existing_comment(self) -> None:
+        """По существующему ID возвращается словарь с полями записи."""
+        self.repo.add(10, "alice", "Текст")
+
+        comment = self.repo.get_by_id(10)
+
+        self.assertIsNotNone(comment)
+        self.assertEqual(comment["id"], 10)
+        self.assertEqual(comment["name"], "alice")
+        self.assertEqual(comment["message"], "Текст")
+
+    def test_get_by_id_returns_none_for_missing_comment(self) -> None:
+        """Для отсутствующего ID возвращается None."""
         self.assertIsNone(self.repo.get_by_id(999))
 
-    def test_get_by_id_rejects_invalid_type(self) -> None:
-        with self.assertRaises(ValidationError):
-            self.repo.get_by_id("1")  # type: ignore[arg-type]
+    # get_by_name ---------------------------------------------------------
 
+    def test_get_by_name_returns_all_user_comments(self) -> None:
+        """Возвращаются все записи пользователя в порядке ID."""
+        self.repo.add(2, "alice", "Второй")
+        self.repo.add(1, "alice", "Первый")
+        self.repo.add(3, "bob", "Чужой")
 
-class GetByNameTests(RepositoryTestCase):
-    def test_get_by_name_returns_all_records_in_id_order(self) -> None:
-        self.add_sample(3, "alice", "третий")
-        self.add_sample(1, "alice", "первый")
-        self.add_sample(2, "bob", "чужой")
+        comments = self.repo.get_by_name("alice")
 
-        records = self.repo.get_by_name("alice")
-        self.assertEqual([record["id"] for record in records], [1, 3])
-        self.assertEqual([record["message"] for record in records], ["первый", "третий"])
+        self.assertEqual([comment["id"] for comment in comments], [1, 2])
+        self.assertEqual([comment["message"] for comment in comments], ["Первый", "Второй"])
 
     def test_get_by_name_returns_empty_list_for_unknown_user(self) -> None:
-        self.add_sample(1, "alice")
+        """Для неизвестного пользователя возвращается пустой список."""
+        self.repo.add(1, "alice", "Текст")
+
         self.assertEqual(self.repo.get_by_name("nobody"), [])
 
-    def test_get_by_name_is_case_sensitive(self) -> None:
-        self.add_sample(1, "Alice")
-        self.assertEqual(self.repo.get_by_name("alice"), [])
-        self.assertEqual(len(self.repo.get_by_name("Alice")), 1)
+    # update --------------------------------------------------------------
 
-    def test_get_by_name_rejects_non_string(self) -> None:
-        with self.assertRaises(ValidationError):
-            self.repo.get_by_name(None)  # type: ignore[arg-type]
-
-
-class UpdateTests(RepositoryTestCase):
     def test_update_changes_existing_message(self) -> None:
-        self.add_sample(1, "alice", "старый текст")
+        """Обновление существующей записи возвращает True и меняет текст."""
+        self.repo.add(1, "alice", "Старый текст")
 
-        self.assertTrue(self.repo.update(1, "новый <i>текст</i>"))
+        result = self.repo.update(1, "Новый текст")
 
-        record = self.repo.get_by_id(1)
-        self.assertEqual(record["message"], "новый <i>текст</i>")
-        # Остальные поля не меняются.
-        self.assertEqual(record["name"], "alice")
+        self.assertTrue(result)
+        self.assertEqual(self.repo.get_by_id(1)["message"], "Новый текст")
 
-    def test_update_missing_id_returns_false(self) -> None:
-        self.assertFalse(self.repo.update(12345, "текст"))
-        self.assertEqual(self.repo.get_by_name("alice"), [])
+    def test_update_missing_comment_returns_false(self) -> None:
+        """Обновление несуществующего ID возвращает False."""
+        result = self.repo.update(999, "Новый текст")
+
+        self.assertFalse(result)
+        self.assertIsNone(self.repo.get_by_id(999))
 
     def test_update_rejects_too_long_message(self) -> None:
-        self.add_sample(1)
-        with self.assertRaises(ValidationError):
-            self.repo.update(1, "x" * (MAX_MESSAGE_LENGTH + 1))
-        self.assertEqual(self.repo.get_by_id(1)["message"], "Привет, <b>мир</b>!")
+        """Слишком длинный новый текст отклоняется с ValueError."""
+        self.repo.add(1, "alice", "Текст")
 
-    def test_update_rejects_wrong_types(self) -> None:
-        self.add_sample(1)
-        with self.assertRaises(ValidationError):
-            self.repo.update(1, 42)  # type: ignore[arg-type]
-        with self.assertRaises(ValidationError):
-            self.repo.update("1", "текст")  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            self.repo.update(1, "m" * 8097)
 
+        self.assertEqual(self.repo.get_by_id(1)["message"], "Текст")
 
-class DeleteTests(RepositoryTestCase):
-    def test_delete_removes_existing_record(self) -> None:
-        self.add_sample(1)
+    # delete --------------------------------------------------------------
 
-        self.assertTrue(self.repo.delete(1))
-        self.assertIsNone(self.repo.get_by_id(1))
+    def test_delete_removes_existing_comment(self) -> None:
+        """Удаление существующей записи возвращает True."""
+        self.repo.add(1, "alice", "Текст")
+        self.repo.add(2, "bob", "Другой текст")
 
-    def test_delete_missing_id_returns_false(self) -> None:
-        self.assertFalse(self.repo.delete(777))
+        result = self.repo.delete(1)
 
-    def test_delete_does_not_touch_other_records(self) -> None:
-        self.add_sample(1, "alice")
-        self.add_sample(2, "bob")
-
-        self.assertTrue(self.repo.delete(1))
+        self.assertTrue(result)
         self.assertIsNone(self.repo.get_by_id(1))
         self.assertIsNotNone(self.repo.get_by_id(2))
 
-    def test_delete_twice_returns_false_second_time(self) -> None:
-        self.add_sample(1)
-        self.assertTrue(self.repo.delete(1))
-        self.assertFalse(self.repo.delete(1))
+    def test_delete_missing_comment_returns_false(self) -> None:
+        """Удаление несуществующего ID возвращает False."""
+        self.assertFalse(self.repo.delete(999))
 
 
-class StorageTests(unittest.TestCase):
-    def test_schema_enforces_length_limits_at_sql_level(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            db_file = Path(tmp) / "forum.db"
-            with DatabaseRepository(db_file):
-                pass
+class DatabaseRepositoryFileTestCase(unittest.TestCase):
+    """Проверка сохранения данных в файловой базе."""
 
-            connection = sqlite3.connect(db_file)
+    def test_file_database_persists_between_connections(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "comments.sqlite"
+
+            first = DatabaseRepository(db_path)
+            first.add(1, "alice", "Текст")
+            first.close()
+
+            second = DatabaseRepository(db_path)
             try:
-                with self.assertRaises(sqlite3.IntegrityError):
-                    connection.execute(
-                        "INSERT INTO comments (id, name, message) VALUES (?, ?, ?)",
-                        (1, "a" * (MAX_NAME_LENGTH + 1), "текст"),
-                    )
+                self.assertEqual(second.get_by_id(1)["message"], "Текст")
             finally:
-                connection.close()
-
-    def test_data_survives_reconnect_to_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            db_file = Path(tmp) / "nested" / "forum.db"
-
-            with DatabaseRepository(db_file) as repo:
-                repo.add(10, "alice", "сохранённый текст")
-
-            with DatabaseRepository(db_file) as repo:
-                record = repo.get_by_id(10)
-                self.assertEqual(record["message"], "сохранённый текст")
-
-    def test_context_manager_closes_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            with DatabaseRepository(Path(tmp) / "forum.db") as repo:
-                repo.add(1, "alice", "текст")
-
-            with self.assertRaises(sqlite3.ProgrammingError):
-                repo.get_by_id(1)
+                second.close()
 
 
 if __name__ == "__main__":

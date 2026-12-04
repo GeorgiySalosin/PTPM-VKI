@@ -1,267 +1,244 @@
-"""Модуль 2. Парсер страниц форума."""
-
-from __future__ import annotations
-
 import re
-from collections.abc import Iterable, Mapping
-from typing import Any
-from urllib.parse import urlparse
+from typing import Any, Iterable, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import requests
-from bs4 import BeautifulSoup, FeatureNotFound
+from bs4 import BeautifulSoup, Tag
 
-from .database import CommentRecord, DatabaseRepository
-
-DEFAULT_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-}
-
-UNKNOWN_AUTHOR = "Аноним"
-
-#: Элементы, которые могут быть контейнером одного сообщения.
-POST_SELECTORS = (
-    "[data-comment-id]",
-    "[data-post-id]",
-    "[data-message-id]",
-    "[id^='comment-']",
-    "[id^='post-']",
-    "article.post",
-    "div.post",
-    "article.comment",
-    "div.comment",
-    "li.comment",
-    "li.post",
-)
-
-_AUTHOR_SELECTORS = (
-    "[itemprop='author']",
-    ".post-author",
-    ".comment-author",
-    ".author-name",
-    ".author",
-    ".username",
-    ".user-name",
-    ".nickname",
-    "a[rel='author']",
-)
-
-_MESSAGE_SELECTORS = (
-    "[itemprop='text']",
-    ".post-message",
-    ".comment-message",
-    ".comment-text",
-    ".comment-content",
-    ".post-content",
-    ".post-body",
-    ".message-body",
-    ".message",
-    ".content",
-    ".text",
-    ".body",
-)
-
-_ID_ATTRIBUTES = ("data-comment-id", "data-post-id", "data-message-id", "data-id")
-
-#: Ссылка-ярлык на конкретное сообщение: "#comment-12", "/comment/12", "?post=12".
-_PERMALINK_RE = re.compile(
-    r"(?:comment|post|message|reply|showpost)[^0-9]{0,4}(\d+)", re.IGNORECASE
-)
-
-_PROFILE_MARKERS = (
-    "/user/",
-    "/users/",
-    "/member/",
-    "/members/",
-    "/profile/",
-    "/u/",
-)
 
 
 class ForumParser:
-    """Извлекает сообщения со страниц форумов.
+    """
+    Извлекает комментарии со страниц Habr.
 
-    Основная логика вынесена в :meth:`parse_html`, поэтому её можно
-    проверять на сохранённых HTML-слепках без обращения к сети.
+    Результат ``parse_page`` — список словарей с ключами ``id``, ``name`` и
+    ``message`` (они совпадают с полями таблицы ``comments``):
+
+    * ``id``      — целочисленный ID комментария;
+    * ``name``    — логин автора;
+    * ``message`` — текст комментария с внутренней HTML-разметкой.
     """
 
-    def __init__(
-        self,
-        headers: Mapping[str, str] | None = None,
-        timeout: float = 15.0,
-        session: requests.Session | None = None,
-        parser: str = "lxml",
-    ) -> None:
-        self.headers = {**DEFAULT_HEADERS, **dict(headers or {})}
+    DEFAULT_HEADERS = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": (
+            "text/html,application/xhtml+xml,application/xml;q=0.9,"
+            "image/avif,image/webp,*/*;q=0.8"
+        ),
+        "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Referer": "https://habr.com/",
+        "Connection": "keep-alive",
+    }
+
+    #: Контейнеры комментариев: актуальная вёрстка Habr и запасные варианты.
+    COMMENT_SELECTORS = (
+        "article.tm-comment-thread__comment",
+        "div.comment[id^='comment_']",
+        "div.comment",
+        "[data-comment-id]",
+        "[id^='comment_']",
+        "[id^='comment-'][data-comment-body]",
+    )
+
+    AUTHOR_SELECTORS = (
+        "a.tm-user-info__username",
+        ".tm-user-info__username",
+        ".comment__author a",
+        ".comment__author",
+        "a.author",
+        "[itemprop='creator']",
+    )
+
+    MESSAGE_SELECTORS = (
+        ".tm-comment__body-content",
+        ".comment__message",
+        ".comment__text",
+        ".message__text",
+        "[itemprop='commentText']",
+        ".message",
+    )
+
+    def __init__(self, timeout: float = 20.0) -> None:
+        """
+        :param timeout: таймаут HTTP-запроса в секундах.
+        """
         self.timeout = timeout
-        self.session = session if session is not None else requests.Session()
-        self.parser = parser
+        # User-Agent и другие заголовки снижают риск блокировки со стороны сайта.
+        self.headers = dict(self.DEFAULT_HEADERS)
 
-    # ------------------------------------------------------------------
-    # Публичный интерфейс
-    # ------------------------------------------------------------------
-    def parse_page(self, url: str) -> list[CommentRecord]:
-        """Скачать страницу и извлечь из неё комментарии.
-
-        :raises ValueError: URL не является http(s)-адресом.
-        :raises requests.RequestException: сетевая ошибка или ответ 4xx/5xx.
-        """
-        self._validate_url(url)
-        response = self.session.get(url, headers=self.headers, timeout=self.timeout)
+    def fetch_html(self, url: str) -> str:
+        """Скачивает страницу и возвращает её HTML-код."""
+        response = requests.get(url, headers=self.headers, timeout=self.timeout)
         response.raise_for_status()
-        return self.parse_html(self._response_text(response))
 
-    def parse_html(self, html: str) -> list[CommentRecord]:
-        """Извлечь комментарии из готового HTML-кода.
+        # Если сервер не указал кодировку, requests может выбрать ISO-8859-1.
+        # Для Habr корректной кодировкой является UTF-8.
+        if not response.encoding or response.encoding.lower() == "iso-8859-1":
+            response.encoding = "utf-8"
 
-        Возвращает список словарей ``{"id", "name", "message"}`` в порядке
-        появления на странице. Сообщения без ID пропускаются, повторяющиеся
-        ID дедуплицируются. В ``message`` сохраняется внутренняя HTML-разметка.
+        return response.text
+
+    def parse_page(self, url: str) -> list[dict[str, Any]]:
         """
-        if not isinstance(html, str):
-            raise TypeError("html должен быть строкой")
+        Скачивает страницу по адресу *url* и возвращает список сообщений.
 
-        soup = self._make_soup(html)
-        comments: list[CommentRecord] = []
+        На обычной странице статьи Habr комментарии подгружаются отдельно,
+        поэтому если в HTML их не оказалось, парсер дополнительно запрашивает
+        страницу ``<адрес статьи>/comments/``.
+        """
+        html = self.fetch_html(url)
+        comments = self.parse_html(html)
+
+        if not comments:
+            comments_url = self._comments_url(url)
+            if comments_url:
+                comments = self.parse_html(self.fetch_html(comments_url))
+
+        return comments
+
+    def parse_html(self, html: str) -> list[dict[str, Any]]:
+        """
+        Разбирает готовый HTML-код и возвращает список сообщений.
+
+        Метод удобно использовать в тестах с сохранёнными HTML-фикстурами.
+        """
+        soup = BeautifulSoup(html, "lxml")
+        comments: list[dict[str, Any]] = []
         seen_ids: set[int] = set()
 
-        for post in soup.select(", ".join(POST_SELECTORS)):
-            comment_id = self._extract_id(post)
-            if comment_id is None or comment_id in seen_ids:
+        for container in self._find_containers(soup):
+            comment = self._parse_comment(container)
+            if comment is None:
                 continue
+
+            comment_id = comment["id"]
+            if comment_id in seen_ids:
+                continue
+
             seen_ids.add(comment_id)
-            comments.append(
-                {
-                    "id": comment_id,
-                    "name": self._extract_author(post),
-                    "message": self._extract_message(post),
-                }
-            )
+            comments.append(comment)
+
         return comments
 
     def save_to_db(
         self,
-        parsed_data: Mapping[str, Any] | Iterable[Mapping[str, Any]],
-        repository: DatabaseRepository,
+        parsed_data: Iterable[dict[str, Any]],
+        repository: Any,
     ) -> int:
-        """Сохранить разобранные комментарии в репозиторий.
-
-        Уже существующие ID пропускаются, поэтому повторный вызов не создаёт
-        дубликатов. Возвращает количество добавленных записей.
         """
-        if isinstance(parsed_data, Mapping):
-            records: list[Mapping[str, Any]] = [parsed_data]
-        else:
-            records = list(parsed_data)
+        Сохраняет разобранные сообщения через ``DatabaseRepository.add``.
+
+        :param parsed_data: результат ``parse_page`` (список словарей) или
+            один словарь с ключами ``id``, ``name``, ``message``.
+        :param repository: объект с методом
+            ``add(comment_id, username, message)``.
+        :return: количество успешно сохранённых записей.
+        """
+        if isinstance(parsed_data, dict):
+            parsed_data = [parsed_data]
 
         saved = 0
-        for record in records:
-            try:
-                comment_id = record["id"]
-                name = record["name"]
-                message = record["message"]
-            except (KeyError, TypeError) as exc:
-                raise ValueError(
-                    f"Некорректная запись комментария: {record!r}"
-                ) from exc
-
-            if repository.get_by_id(comment_id) is not None:
+        for item in parsed_data:
+            # Основные ключи совпадают с полями БД; альтернативные имена
+            # поддержаны на случай другого формата входных данных.
+            comment_id = item.get("id", item.get("comment_id"))
+            if comment_id is None:
                 continue
-            repository.add(comment_id, name, message)
-            saved += 1
+
+            username = item.get("name", item.get("author"))
+            message = item.get("message", item.get("text"))
+
+            if repository.add(int(comment_id), username, message):
+                saved += 1
+
         return saved
 
-    def parse_and_save(self, url: str, repository: DatabaseRepository) -> int:
-        """Скачать страницу, разобрать её и сохранить новые записи."""
-        return self.save_to_db(self.parse_page(url), repository)
+    def _find_containers(self, soup: BeautifulSoup) -> list[Tag]:
+        """Находит контейнеры комментариев, не допуская дублей."""
+        containers: list[Tag] = []
+        seen_nodes: set[int] = set()
 
-    # ------------------------------------------------------------------
-    # Внутренние помощники
-    # ------------------------------------------------------------------
+        for selector in self.COMMENT_SELECTORS:
+            for node in soup.select(selector):
+                node_id = id(node)
+                if node_id in seen_nodes:
+                    continue
+                seen_nodes.add(node_id)
+                containers.append(node)
+
+        return containers
+
+    def _parse_comment(self, container: Tag) -> Optional[dict[str, Any]]:
+        """Извлекает данные одного комментария из его контейнера."""
+        author_node = container.select_one(", ".join(self.AUTHOR_SELECTORS))
+        message_node = container.select_one(", ".join(self.MESSAGE_SELECTORS))
+
+        # Без текста и автора это не комментарий, а случайно совпавший элемент.
+        if message_node is None and author_node is None:
+            return None
+
+        comment_id = self._extract_id(container)
+        if comment_id is None:
+            return None
+
+        name = author_node.get_text(" ", strip=True) if author_node else None
+        message = message_node.decode_contents().strip() if message_node else ""
+
+        return {
+            "id": comment_id,
+            "name": name or None,
+            "message": message,
+        }
+
     @staticmethod
-    def _validate_url(url: object) -> str:
-        if not isinstance(url, str):
-            raise ValueError(f"URL должен быть строкой, получено {type(url).__name__}")
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            raise ValueError(f"Некорректный URL: {url!r}")
-        return url
+    def _extract_id(container: Tag) -> Optional[int]:
+        """Достаёт числовой ID комментария из атрибутов или ссылок."""
+        # Современная вёрстка: <article id="30709944">, а также
+        # id="comment_30709944", data-comment-body="30709944".
+        for attribute in ("id", "data-comment-body", "data-comment-id"):
+            value = container.get(attribute)
+            match = re.search(r"\d+", str(value)) if value else None
+            if match:
+                return int(match.group(0))
 
-    def _make_soup(self, html: str) -> BeautifulSoup:
-        try:
-            return BeautifulSoup(html, self.parser)
-        except FeatureNotFound:
-            # Если lxml не установлен, остаёмся работоспособными.
-            return BeautifulSoup(html, "html.parser")
-
-    @staticmethod
-    def _response_text(response: requests.Response) -> str:
-        # requests по умолчанию ставит ISO-8859-1, если charset не указан.
-        encoding = (response.encoding or "").lower()
-        if not encoding or encoding == "iso-8859-1":
-            response.encoding = response.apparent_encoding or "utf-8"
-        return response.text
-
-    @staticmethod
-    def _extract_id(post: Any) -> int | None:
-        for attribute in _ID_ATTRIBUTES:
-            value = post.get(attribute)
-            if value:
-                match = re.search(r"\d+", str(value))
+        # Ссылка-якорь внутри контейнера: <a id="comment_30709944">.
+        for selector in ("a[id^='comment_']", "a[name^='comment_']"):
+            anchor = container.select_one(selector)
+            if anchor:
+                value = anchor.get("id") or anchor.get("name")
+                match = re.search(r"\d+", str(value)) if value else None
                 if match:
-                    return int(match.group())
+                    return int(match.group(0))
 
-        element_id = (post.get("id") or "").strip()
-        if element_id:
-            match = re.search(r"(\d+)$", element_id)
+        # Ссылка на комментарий: href="#comment_30709944".
+        link = container.select_one("a[href*='#comment_']")
+        if link:
+            match = re.search(r"#comment_(\d+)", str(link.get("href", "")))
             if match:
                 return int(match.group(1))
 
-        for anchor in post.select("a[href]"):
-            match = _PERMALINK_RE.search(anchor.get("href") or "")
-            if match:
-                return int(match.group(1))
         return None
 
     @staticmethod
-    def _extract_author(post: Any) -> str:
-        for attribute in ("data-author", "data-username", "data-user"):
-            value = post.get(attribute)
-            if value and str(value).strip():
-                return _normalize_space(str(value))
+    def _comments_url(url: str) -> Optional[str]:
+        """
+        Возвращает адрес страницы комментариев для статьи Habr.
 
-        for selector in _AUTHOR_SELECTORS:
-            node = post.select_one(selector)
-            if node is not None:
-                text = _normalize_space(node.get_text(" ", strip=True))
-                if text:
-                    return text
+        Пример: ``/ru/articles/123/`` -> ``/ru/articles/123/comments/``.
+        """
+        parts = urlsplit(url)
+        path = parts.path.rstrip("/")
 
-        # Запасной вариант: ссылка на профиль пользователя.
-        for anchor in post.select("a[href]"):
-            href = (anchor.get("href") or "").lower()
-            if any(marker in href for marker in _PROFILE_MARKERS):
-                text = _normalize_space(anchor.get_text(" ", strip=True))
-                if text:
-                    return text
-        return UNKNOWN_AUTHOR
+        if path.endswith("/comments"):
+            return None  # Это уже страница комментариев.
 
-    @staticmethod
-    def _extract_message(post: Any) -> str:
-        for selector in _MESSAGE_SELECTORS:
-            node = post.select_one(selector)
-            if node is None:
-                continue
-            content = node.decode_contents().strip()
-            if content:
-                return content
-        return ""
+        if not re.search(r"/(?:articles|post)/\d+$", path):
+            return None
 
-
-def _normalize_space(text: str) -> str:
-    return " ".join(text.split())
+        return urlunsplit(
+            (parts.scheme, parts.netloc, f"{path}/comments/", parts.query, "")
+        )
