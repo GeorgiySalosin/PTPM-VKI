@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <title>Тестовая статья — Habr</title>
+</head>
+<body>
+    <article class="tm-article-page">
+        <h1 class="tm-title">Тестовая статья</h1>
+        <div class="article-comments-counter-link-wrapper">
+            <span class="article-comments-counter-link">Комментарии 3</span>
+        </div>
+    </article>
+
+    <div class="tm-comments-wrapper__inner">
+        <div class="tm-comments__tree" data-comments-list="">
+            <section class="tm-comment-thread">
+                <article class="tm-comment-thread__comment" id="1001">
+                    <a class="tm-comment-thread__target"
+                       id="comment_1001"
+                       name="comment_1001"></a>
+                    <div class="tm-comment-thread__indent_l-0" data-comment-body="1001">
+                        <div class="tm-comment">
+                            <header class="tm-comment__header">
+                                <span class="tm-user-info tm-comment__user-info">
+                                    <a class="tm-user-info__username"
+                                       href="/ru/users/alice/">alice</a>
+                                </span>
+                            </header>
+                            <div class="tm-comment__body-content">
+                                <p>Первый <strong>комментарий</strong>.</p>
+                                <p><a href="https://example.com">Ссылка</a></p>
+                            </div>
+                        </div>
+                    </div>
+                </article>
+
+                <div class="tm-comment-thread__children">
+                    <section class="tm-comment-thread">
+                        <article class="tm-comment-thread__comment" id="1002">
+                            <a class="tm-comment-thread__target"
+                               id="comment_1002"
+                               name="comment_1002"></a>
+                            <div class="tm-comment-thread__indent_l-1"
+                                 data-comment-body="1002">
+                                <div class="tm-comment">
+                                    <header class="tm-comment__header">
+                                        <span class="tm-user-info tm-comment__user-info">
+                                            <a class="tm-user-info__username"
+                                               href="/ru/users/bob/">bob</a>
+                                        </span>
+                                    </header>
+                                    <div class="tm-comment__body-content">
+                                        <p>Ответ от <em>Боба</em>.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </article>
+                    </section>
+                </div>
+            </section>
+
+            <section class="tm-comment-thread">
+                <article class="tm-comment-thread__comment" id="1003">
+                    <a class="tm-comment-thread__target"
+                       id="comment_1003"
+                       name="comment_1003"></a>
+                    <div class="tm-comment-thread__indent_l-0" data-comment-body="1003">
+                        <div class="tm-comment">
+                            <header class="tm-comment__header">
+                                <span class="tm-user-info tm-comment__user-info">
+                                    <a class="tm-user-info__username"
+                                       href="/ru/users/charlie/">charlie</a>
+                                </span>
+                            </header>
+                            <div class="tm-comment__body-content">
+                                <p>Третий комментарий<br>с переносом.</p>
+                            </div>
+                        </div>
+                    </div>
+                </article>
+            </section>
+        </div>
+    </div>
+
+    <div id="comment_notice">Это не комментарий, а служебный блок.</div>
+</body>
+</html>
