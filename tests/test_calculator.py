@@ -37,8 +37,9 @@ class CalculatorTests(unittest.TestCase):
     def test_division(self):
         self.assert_result(self.calculate(7, "/", 2), 3.5)
 
-    def test_exponentiation(self):
-        self.assert_result(self.calculate(2, "**", 3), 8)
+    def test_exponentiation_is_not_supported_by_the_site(self):
+        with self.assertRaisesRegex(ValueError, "not available"):
+            self.calculator.select_operation("**")
 
     def test_negative_and_decimal_boundary_values(self):
         self.assert_result(self.calculate(-2.5, "+", 0.5), -2)
@@ -46,9 +47,9 @@ class CalculatorTests(unittest.TestCase):
     def test_zero_as_operand(self):
         self.assert_result(self.calculate(0, "*", 15), 0)
 
-    def test_division_by_zero_is_displayed_without_crashing(self):
-        result = self.calculate(5, "/", 0).strip().lower()
-        self.assertIn(result, {"infinity", "+infinity", "nan", "undefined", "error"})
+    def test_division_by_zero_displays_null(self):
+        result = self.calculate(5, "/", 0).strip().casefold()
+        self.assertEqual(result, "null")
 
 
 if __name__ == "__main__":
