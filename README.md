@@ -81,3 +81,16 @@ calculator_tests/
 - [Документация Selenium WebDriver](https://www.selenium.dev/documentation/)
 - [Паттерн Page Object Model на Хабре](https://habr.com/ru/companies/otus/articles/888450/)
 - [Документация модуля unittest](https://docs.python.org/3/library/unittest.html)
+
+## Реализация
+
+Для задания выбран **Simple Calculator**. Page Object находится в `pages/calculator_page.py`, сценарии `unittest` — в `tests/test_calculator.py`. Тесты покрывают сложение, вычитание, умножение, деление, возведение в степень, нулевые и отрицательные/дробные значения, а также деление на ноль.
+
+Установите зависимости и запустите набор из корня проекта:
+
+```bash
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+```
+
+Для запуска нужен установленный Google Chrome и доступ к сайту. Selenium 4 использует Selenium Manager для подготовки ChromeDriver.
